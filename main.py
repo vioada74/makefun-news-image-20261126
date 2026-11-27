@@ -1,35 +1,39 @@
 #!/usr/bin/env python3
-"""Entrypoint for the make.fun news-image-20261126 submission.
+"""Ship the rendered front page to the grader's output directory.
 
-The front page is rendered ahead of time by draw.py and shipped in this
-repository as entry.png. This program only places that image where the
-grader expects it. It uses the standard library only, touches no network,
-and writes identical bytes on every run.
+draw.py renders entry.png ahead of time; this entrypoint only copies that
+file into MAKEFUN_OUTPUT_DIR. Standard library only: no network, no
+re-rendering, fully deterministic.
 """
 
 import os
 import shutil
 import sys
+from pathlib import Path
 
-BASE = os.path.dirname(os.path.abspath(__file__))
+HERE = Path(__file__).resolve().parent
+LIMIT = 1_048_576
 
 
-def main():
+def run():
     target = os.environ.get("MAKEFUN_OUTPUT_DIR")
     if not target:
-        print("error: MAKEFUN_OUTPUT_DIR is not set", file=sys.stderr)
+        print("MAKEFUN_OUTPUT_DIR is not set", file=sys.stderr)
         return 1
-    source = os.path.join(BASE, "entry.png")
-    os.makedirs(target, exist_ok=True)
-    destination = os.path.join(target, "entry.png")
-    shutil.copyfile(source, destination)
-    size = os.path.getsize(destination)
-    print("wrote", destination, size, "bytes")
-    if size > 1048576:
-        print("error: entry.png is over the 1 MiB limit", file=sys.stderr)
+
+    source = HERE / "entry.png"
+    dest_dir = Path(target)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / "entry.png"
+    shutil.copyfile(source, dest)
+
+    size = dest.stat().st_size
+    print(f"wrote {dest} ({size} bytes)")
+    if size > LIMIT:
+        print("entry.png exceeds the 1 MiB limit", file=sys.stderr)
         return 1
     return 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    raise SystemExit(run())

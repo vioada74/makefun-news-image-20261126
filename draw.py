@@ -1,192 +1,207 @@
 #!/usr/bin/env python3
-"""Draw the 26 November 2026 world-news front page (1024x1024 PNG).
+"""Render the front page for Thursday 26 November 2026.
 
-Layout: newspaper masthead + date ribbon, one large hero story, a grid of
-eight photo blocks, and a markets ticker along the bottom. All text is drawn
-with PIL using the DejaVu fonts; all photos are AI illustrations generated
-for this entry (no text inside the photos, no recognisable real people).
+One 1024x1024 newspaper front page: a masthead, a red date line, a
+full-width hero photograph with its headline, eight illustrated stories in
+a four-by-two grid, and a two-line markets strip at the foot. The
+photographs are AI illustrations made for this entry; none carries text
+and none shows a recognisable person.
 """
 
 import os
-from PIL import Image, ImageDraw, ImageFont
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-IMG_DIR = os.path.join(HERE, "img")
-OUT = os.path.join(HERE, "entry.png")
+from PIL import Image, ImageDraw, ImageFont, ImageOps
 
-W, H = 1024, 1024
-MARGIN = 24
-CONTENT_W = W - 2 * MARGIN  # 976
+BASE = os.path.dirname(os.path.abspath(__file__))
+PHOTO_DIR = os.path.join(BASE, "img")
+OUT_PATH = os.path.join(BASE, "entry.png")
+
+PAGE = 1024
+EDGE = 24
+BODY = PAGE - 2 * EDGE
 
 PAPER = (251, 248, 241)
 INK = (17, 17, 17)
-RED = (176, 30, 30)
-GREY = (96, 96, 96)
-TICKER_BG = (17, 17, 17)
-TICKER_FG = (245, 245, 240)
+ACCENT = (176, 30, 30)
+TAPE_BG = (17, 17, 17)
+TAPE_FG = (245, 245, 240)
 
-FONT_DIR = "/usr/share/fonts/truetype/dejavu"
+DEJAVU = "/usr/share/fonts/truetype/dejavu"
 
+STYLES = {
+    "masthead": ("DejaVuSerif-Bold.ttf", 50),
+    "date": ("DejaVuSans-Bold.ttf", 21),
+    "hero_head": ("DejaVuSans-Bold.ttf", 30),
+    "hero_sum": ("DejaVuSans.ttf", 19),
+    "kicker": ("DejaVuSans-Bold.ttf", 12),
+    "head": ("DejaVuSans-Bold.ttf", 16),
+    "sum": ("DejaVuSans.ttf", 14),
+    "tape": ("DejaVuSans-Bold.ttf", 14),
+}
 
-def font(name, size):
-    return ImageFont.truetype(os.path.join(FONT_DIR, name), size)
-
-
-F_MASTHEAD = font("DejaVuSerif-Bold.ttf", 50)
-F_DATE = font("DejaVuSans-Bold.ttf", 21)
-F_HERO_HEAD = font("DejaVuSans-Bold.ttf", 30)
-F_HERO_SUM = font("DejaVuSans.ttf", 19)
-F_KICKER = font("DejaVuSans-Bold.ttf", 12)
-F_HEAD = font("DejaVuSans-Bold.ttf", 16)
-F_SUM = font("DejaVuSans.ttf", 14)
-F_TICKER = font("DejaVuSans-Bold.ttf", 14)
+_faces = {}
 
 
-def text_width(draw, text, fnt):
-    return draw.textlength(text, font=fnt)
+def face(role):
+    """Load (once) the font for a typographic role."""
+    if role not in _faces:
+        name, size = STYLES[role]
+        _faces[role] = ImageFont.truetype(os.path.join(DEJAVU, name), size)
+    return _faces[role]
 
 
-def wrap(draw, text, fnt, max_width):
-    """Word-wrap text to fit max_width, returning a list of lines."""
+def measure(canvas, text, role):
+    return canvas.textlength(text, font=face(role))
+
+
+def centred(canvas, text, role, y, fill):
+    """Draw one line of text centred on the page at height y."""
+    w = measure(canvas, text, role)
+    canvas.text(((PAGE - w) / 2, y), text, font=face(role), fill=fill)
+
+
+def flow(canvas, text, role, width):
+    """Split text into as many lines as fit within width."""
     words = text.split()
-    lines, current = [], ""
+    out, cur = [], ""
     for word in words:
-        trial = word if not current else current + " " + word
-        if text_width(draw, trial, fnt) <= max_width:
-            current = trial
+        nxt = word if not cur else cur + " " + word
+        if measure(canvas, nxt, role) <= width:
+            cur = nxt
         else:
-            if current:
-                lines.append(current)
-            current = word
-    if current:
-        lines.append(current)
-    return lines
+            if cur:
+                out.append(cur)
+            cur = word
+    if cur:
+        out.append(cur)
+    return out
 
 
-def cover(im, tw, th):
-    """Center-crop image to the target aspect ratio, then resize to it."""
-    iw, ih = im.size
-    target = tw / th
-    src = iw / ih
-    if src > target:  # too wide: trim sides
-        nw = int(ih * target)
-        x0 = (iw - nw) // 2
-        im = im.crop((x0, 0, x0 + nw, ih))
-    else:  # too tall: trim top and bottom
-        nh = int(iw / target)
-        y0 = (ih - nh) // 2
-        im = im.crop((0, y0, iw, y0 + nh))
-    return im.resize((tw, th), Image.LANCZOS)
+def framed(filename, width, height):
+    """Crop a photo to the wanted aspect and scale it to that size."""
+    shot = Image.open(os.path.join(PHOTO_DIR, filename)).convert("RGB")
+    return ImageOps.fit(shot, (width, height), method=Image.LANCZOS)
 
 
-def photo(name):
-    return Image.open(os.path.join(IMG_DIR, name + ".jpg")).convert("RGB")
+LEAD = {
+    "photo": "hero.jpg",
+    "title": "FUEL TANKER BLAST KILLS 31 IN CAIRO",
+    "blurb": "Tanker overturns on Ring Road, fire engulfs 27 vehicles.",
+}
 
-
-HERO_HEADLINE = "FUEL TANKER BLAST KILLS 31 IN CAIRO"
-HERO_SUMMARY = "Tanker overturns on Ring Road, fire engulfs 27 vehicles."
-
-# (kicker, headline, summary, photo file)
-BLOCKS = [
-    ("TRADE", "US UNVEILS NEW TARIFFS ON BRAZIL",
-     "New duties include 10% on aircraft, USTR says.", "b1"),
-    ("GAZA", "ISRAELI STRIKES KILL NINE IN GAZA",
-     "Third straight night of attacks despite ceasefire.", "b2"),
-    ("HORMUZ", "IRGC CLAIMS SUPERTANKER HIT BY MINE",
-     "Vessel carried over two million barrels, Iran says.", "b3"),
-    ("INDONESIA", "ILLEGAL GOLD MINE FLOODS, 13 DEAD",
-     "Thirteen more trapped 100 metres underground in Bogor.", "b4"),
-    ("UK", "UK NET MIGRATION FALLS TO 77,000",
-     "Lowest since 1997 outside the pandemic years.", "b5"),
-    ("GERMANY", "TWO HELD OVER SYNAGOGUE ATTACK PLOT",
-     "Iraqi suspects arrested in Cologne and Heidelberg.", "b6"),
-    ("UKRAINE", "RUSSIAN MISSILES HIT KYIV SHOPPING CENTRE",
-     "Seven wounded as 113 drones launched overnight.", "b7"),
-    ("USA", "MACY'S PARADE POSTPONED FIRST TIME IN 100 YEARS",
-     "Storm pushes centennial parade to Saturday.", "b8"),
+# Each story: photo file, section label, headline, short summary.
+STORIES = [
+    {"photo": "b1.jpg", "section": "TRADE",
+     "title": "US UNVEILS NEW TARIFFS ON BRAZIL",
+     "blurb": "New duties include 10% on aircraft, USTR says."},
+    {"photo": "b2.jpg", "section": "GAZA",
+     "title": "ISRAELI STRIKES KILL NINE IN GAZA",
+     "blurb": "Third straight night of attacks despite ceasefire."},
+    {"photo": "b3.jpg", "section": "HORMUZ",
+     "title": "IRGC CLAIMS SUPERTANKER HIT BY MINE",
+     "blurb": "Vessel carried over two million barrels, Iran says."},
+    {"photo": "b4.jpg", "section": "INDONESIA",
+     "title": "ILLEGAL GOLD MINE FLOODS, 13 DEAD",
+     "blurb": "Thirteen more trapped 100 metres underground in Bogor."},
+    {"photo": "b5.jpg", "section": "UK",
+     "title": "UK NET MIGRATION FALLS TO 77,000",
+     "blurb": "Lowest since 1997 outside the pandemic years."},
+    {"photo": "b6.jpg", "section": "GERMANY",
+     "title": "TWO HELD OVER SYNAGOGUE ATTACK PLOT",
+     "blurb": "Iraqi suspects arrested in Cologne and Heidelberg."},
+    {"photo": "b7.jpg", "section": "UKRAINE",
+     "title": "RUSSIAN MISSILES HIT KYIV SHOPPING CENTRE",
+     "blurb": "Seven wounded as 113 drones launched overnight."},
+    {"photo": "b8.jpg", "section": "USA",
+     "title": "MACY'S PARADE POSTPONED FIRST TIME IN 100 YEARS",
+     "blurb": "Storm pushes centennial parade to Saturday."},
 ]
 
-TICKER_LINES = [
-    "KOSPI 4,711.21 \u25b2 0.3%   \u00b7   TAIEX 39,151.81 \u25b2 2.5%   \u00b7   NIKKEI 57,499.16 \u25b2 0.9%   \u00b7   DOW 50,182.95 \u25b2 0.33% (WED)",
-    "S&P 500 7,182.78 \u25bc 0.25% (WED)   \u00b7   NASDAQ 23,585.80 \u25bc 0.62% (WED)   \u00b7   US MARKETS SHUT FOR THANKSGIVING",
+# Markets at the 26 November closes. US cash markets were shut for
+# Thanksgiving, so the US figures are Wednesday's closes, marked (WED).
+MARKETS = [
+    [("KOSPI", "4,711.21", "\u25b2 0.3%"),
+     ("TAIEX", "39,151.81", "\u25b2 2.5%"),
+     ("NIKKEI", "57,499.16", "\u25b2 0.9%"),
+     ("DOW", "50,182.95", "\u25b2 0.33% (WED)")],
+    [("S&P 500", "7,182.78", "\u25bc 0.25% (WED)"),
+     ("NASDAQ", "23,585.80", "\u25bc 0.62% (WED)"),
+     ("US MARKETS SHUT FOR THANKSGIVING", "", "")],
 ]
 
 
-def draw_page():
-    page = Image.new("RGB", (W, H), PAPER)
-    d = ImageDraw.Draw(page)
+def tape_lines():
+    """Join each row of market items into one centred ticker line."""
+    rows = []
+    for row in MARKETS:
+        bits = []
+        for label, value, change in row:
+            bits.append(" ".join(part for part in (label, value, change) if part))
+        rows.append("   \u00b7   ".join(bits))
+    return rows
 
-    # --- masthead ---
-    d.line([(MARGIN, 12), (W - MARGIN, 12)], fill=INK, width=3)
-    title = "WORLD NEWS ROUNDUP"
-    tw = text_width(d, title, F_MASTHEAD)
-    d.text(((W - tw) / 2, 16), title, font=F_MASTHEAD, fill=INK)
-    d.line([(MARGIN, 76), (W - MARGIN, 76)], fill=INK, width=2)
 
-    # --- date ribbon ---
-    date_text = "THURSDAY, 26 NOVEMBER 2026"
-    dw = text_width(d, date_text, F_DATE)
-    cx = W / 2
-    d.line([(MARGIN, 96), (cx - dw / 2 - 18, 96)], fill=RED, width=2)
-    d.line([(cx + dw / 2 + 18, 96), (W - MARGIN, 96)], fill=RED, width=2)
-    d.text((cx - dw / 2, 84), date_text, font=F_DATE, fill=RED)
+def render():
+    sheet = Image.new("RGB", (PAGE, PAGE), PAPER)
+    pen = ImageDraw.Draw(sheet)
 
-    # --- hero photo ---
-    hero = cover(photo("hero"), CONTENT_W, 250)
-    page.paste(hero, (MARGIN, 112))
+    # Masthead.
+    pen.line([(EDGE, 12), (PAGE - EDGE, 12)], fill=INK, width=3)
+    centred(pen, "WORLD NEWS ROUNDUP", "masthead", 16, INK)
+    pen.line([(EDGE, 76), (PAGE - EDGE, 76)], fill=INK, width=2)
 
-    # --- hero headline + summary ---
-    hw = text_width(d, HERO_HEADLINE, F_HERO_HEAD)
-    d.text(((W - hw) / 2, 370), HERO_HEADLINE, font=F_HERO_HEAD, fill=INK)
-    sw = text_width(d, HERO_SUMMARY, F_HERO_SUM)
-    d.text(((W - sw) / 2, 404), HERO_SUMMARY, font=F_HERO_SUM, fill=INK)
+    # Red date line.
+    day = "THURSDAY, 26 NOVEMBER 2026"
+    dw = measure(pen, day, "date")
+    mid = PAGE / 2
+    pen.line([(EDGE, 96), (mid - dw / 2 - 18, 96)], fill=ACCENT, width=2)
+    pen.line([(mid + dw / 2 + 18, 96), (PAGE - EDGE, 96)], fill=ACCENT, width=2)
+    pen.text((mid - dw / 2, 84), day, font=face("date"), fill=ACCENT)
 
-    d.line([(MARGIN, 442), (W - MARGIN, 442)], fill=INK, width=2)
+    # Hero photograph, headline and summary.
+    sheet.paste(framed(LEAD["photo"], BODY, 250), (EDGE, 112))
+    centred(pen, LEAD["title"], "hero_head", 370, INK)
+    centred(pen, LEAD["blurb"], "hero_sum", 404, INK)
+    pen.line([(EDGE, 442), (PAGE - EDGE, 442)], fill=INK, width=2)
 
-    # --- grid of eight blocks: 4 columns x 2 rows ---
+    # Story grid: four columns, two rows.
     gap = 12
-    cell_w = (CONTENT_W - 3 * gap) // 4  # 235
-    cell_h = 250
-    grid_top = 452
-    photo_h = 112
-    for i, (kicker, headline, summary, img_name) in enumerate(BLOCKS):
-        col = i % 4
-        row = i // 4
-        x = MARGIN + col * (cell_w + gap)
-        y = grid_top + row * (cell_h + 8)
-        page.paste(cover(photo(img_name), cell_w, photo_h), (x, y))
-        ky = y + photo_h + 5
-        d.text((x, ky), kicker, font=F_KICKER, fill=RED)
+    cell = (BODY - 3 * gap) // 4
+    top = 452
+    for pos, story in enumerate(STORIES):
+        col, row = pos % 4, pos // 4
+        x = EDGE + col * (cell + gap)
+        y = top + row * 258
+        sheet.paste(framed(story["photo"], cell, 112), (x, y))
+        ky = y + 112 + 5
+        pen.text((x, ky), story["section"], font=face("kicker"), fill=ACCENT)
         hy = ky + 16
-        head_lines = wrap(d, headline, F_HEAD, cell_w)
-        for j, line in enumerate(head_lines):
-            d.text((x, hy + j * 20), line, font=F_HEAD, fill=INK)
-        # Summary starts below however many lines the headline took, so the
-        # two can never collide.
-        sy = hy + len(head_lines) * 20 + 4
-        for j, line in enumerate(wrap(d, summary, F_SUM, cell_w)):
-            d.text((x, sy + j * 17), line, font=F_SUM, fill=INK)
+        heads = flow(pen, story["title"], "head", cell)
+        for n, line in enumerate(heads):
+            pen.text((x, hy + n * 20), line, font=face("head"), fill=INK)
+        # The summary follows the headline, however many lines it took,
+        # so the two blocks can never overlap.
+        sy = hy + len(heads) * 20 + 4
+        for n, line in enumerate(flow(pen, story["blurb"], "sum", cell)):
+            pen.text((x, sy + n * 17), line, font=face("sum"), fill=INK)
 
-    # --- markets ticker ---
-    d.rectangle([(MARGIN, 966), (W - MARGIN, 1012)], fill=TICKER_BG)
-    for j, line in enumerate(TICKER_LINES):
-        lw = text_width(d, line, F_TICKER)
-        d.text(((W - lw) / 2, 972 + j * 20), line, font=F_TICKER, fill=TICKER_FG)
+    # Markets strip.
+    pen.rectangle([(EDGE, 966), (PAGE - EDGE, 1012)], fill=TAPE_BG)
+    for n, line in enumerate(tape_lines()):
+        centred(pen, line, "tape", 972 + n * 20, TAPE_FG)
 
-    return page
+    return sheet
 
 
 def main():
-    page = draw_page()
-    # Guard the ticker: each line must fit inside the content width.
-    probe = ImageDraw.Draw(page)
-    for line in TICKER_LINES:
-        lw = text_width(probe, line, F_TICKER)
-        if lw > CONTENT_W:
-            print("WARNING: ticker line too wide:", round(lw), "px:", line)
-    page.save(OUT, format="PNG", optimize=True, compress_level=9)
-    size = os.path.getsize(OUT)
-    print("wrote", OUT, page.size, size, "bytes")
+    page = render()
+    for line in tape_lines():
+        wide = measure(ImageDraw.Draw(page), line, "tape")
+        if wide > BODY:
+            print("WARNING: ticker line too wide:", round(wide), "px")
+    page.save(OUT_PATH, format="PNG", optimize=True, compress_level=9)
+    size = os.path.getsize(OUT_PATH)
+    print("wrote", OUT_PATH, page.size, size, "bytes")
     if size > 1048576:
         print("WARNING: over the 1 MiB limit")
 
