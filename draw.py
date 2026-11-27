@@ -195,8 +195,11 @@ def render():
 
 def main():
     page = render()
+    # Guard: a ticker line wider than the body would spill past the edge,
+    # so measure each line against the same canvas before saving.
+    probe = ImageDraw.Draw(page)
     for line in tape_lines():
-        wide = measure(ImageDraw.Draw(page), line, "tape")
+        wide = measure(probe, line, "tape")
         if wide > BODY:
             print("WARNING: ticker line too wide:", round(wide), "px")
     page.save(OUT_PATH, format="PNG", optimize=True, compress_level=9)
